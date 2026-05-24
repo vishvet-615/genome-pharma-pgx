@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Фармакогенетический отчет: {{ sample_id }}</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; line-height: 1.6; color: #333; background-color: #f8f9fa; margin: 0; padding: 20px; }
+        .container { max-width: 1000px; margin: 0 auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        h1 { color: #2c3e50; border-bottom: 2px solid #ecf0f1; padding-bottom: 10px; margin-top: 0; }
+        h2 { color: #34495e; margin-top: 30px; border-left: 4px solid #3498db; padding-left: 10px; }
+
+        /* Секция метаданных / QC */
+        .meta-box { display: flex; justify-content: space-between; background: #eef2f7; padding: 15px; border-radius: 6px; margin-bottom: 25px; }
+        .meta-item span { font-weight: bold; color: #2c3e50; }
+        .confidence-HIGH { color: #27ae60; font-weight: bold; }
+        .confidence-MODERATE { color: #f39c12; font-weight: bold; }
+        .confidence-LOW { color: #c0392b; font-weight: bold; }
+
+        /* Ворнинги контроля качества */
+        .warning-box { background: #fff3cd; border-left: 4px solid #ffc107; color: #856404; padding: 12px; border-radius: 4px; margin-bottom: 20px; }
+        .summary-box { background: #eef8f3; border-left: 4px solid #2ecc71; padding: 16px; border-radius: 4px; margin-bottom: 22px; }
+        .summary-box h2 { margin-top: 0; border-left: 0; padding-left: 0; color: #1f6f4a; }
+        .summary-box ul { margin-bottom: 0; }
+        .summary-text p { margin: 0 0 10px 0; }
+        .summary-text p:last-child { margin-bottom: 0; }
+        .status-pill { display: inline-block; padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; color: white; }
+        .status-ok { background: #27ae60; }
+        .status-missing { background: #7f8c8d; }
+        .hla-profile { background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 6px; margin: 12px 0 18px 0; }
+
+        /* Таблицы результатов */
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; margin-bottom: 25px; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+        th { background-color: #f1f5f9; color: #475569; font-weight: 600; }
+        tr:hover { background-color: #f8fafc; }
+
+        /* Бейджи уровней доказательности */
+        .evidence-badge { display: inline-block; padding: 3px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; color: white; }
+        .ev-A { background-color: #27ae60; }
+        .ev-B { background-color: #2980b9; }
+        .ev-C { background-color: #8e44ad; }
+        .ev-D { background-color: #7f8c8d; }
+
+        /* Цветовая разметка критичности рекомендаций */
+        .rec-row-altered { background-color: #fff5f5; }
+        .rec-row-normal {}
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Фармакогенетический профиль пациента</h1>
+
+    <div class="meta-box">
+        <div class="meta-item">ID Образца: <span>{{ sample_id }}</span></div>
+        <div class="meta-item">Статус QC:
+            <span class="confidence-{{ summary_confidence }}">{{ summary_confidence }}</span>
+        </div>
+        <div class="meta-item">Дата анализа: <span>16.05.2026</span></div>
+    </div>
+
+    <div class="summary-box">
+        <h2>Главное по отчету</h2>
+        {% if patient_summary|length <= 2 %}
+        <div class="summary-text">
+            {% for item in patient_summary %}
+            <p>{{ item }}</p>
+            {% endfor %}
+        </div>
+        {% else %}
+            <ul>
+                {% for item in patient_summary %}
+                <li>{{ item }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+    </div>
+
+    {% if warnings %}
+    <div class="warning-box">
+        <strong>Ограничения интерпретации:</strong>
+        <ul>
+            {% for warning in warnings %}
+            <li>{{ warning }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    <h2>1. Результаты генотипирования и метаболический статус</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Ген</th>
+                <th>Диплотип (Звездные аллели)</th>
+                <th>Расчетный фенотип</th>
+                <th>Уверенность вызова</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for diplotype in diplotypes %}
+            <tr>
+                <td><strong>{{ diplotype.gene }}</strong></td>
+                <td><code>{{ diplotype.diplotype }}</code></td>
+                <td>{{ diplotype.phenotype }}</td>
+                <td><span class="confidence-{{ diplotype.confidence }}">{{ diplotype.confidence }}</span></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <h2>2. HLA typing / HLA imputation</h2>
+    {% if hla_available %}
+    <p>
+        <span class="status-pill status-ok">HLA imputed for this sample</span>
+    </p>
+    <div class="hla-profile">
+        <strong>Компактный HLA-профиль:</strong>
+        {{ hla_profile }}
+    </div>
+    {% elif hla_dataset_available %}
+    <p>
+        <span class="status-pill status-missing">HLA unavailable for this sample</span>
+    </p>
+    <div class="hla-profile">
+        HLA-профиль не показан, потому что этот sample отсутствует в подготовленной chr6/MHC панели для HIBAG.
+    </div>
+    {% endif %}
+
+    {% if hla_results %}
+    <table>
+        <thead>
+            <tr>
+                <th>Локус</th>
+                <th>Аллель 1</th>
+                <th>Аллель 2</th>
+                <th>Вероятность</th>
+                <th>Статус</th>
+                <th>Комментарий</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for hla in hla_results %}
+            <tr>
+                <td><strong>{{ hla.locus }}</strong></td>
+                <td>{{ hla.allele1 or 'N/A' }}</td>
+                <td>{{ hla.allele2 or 'N/A' }}</td>
+                <td>{{ hla.posterior_probability or 'N/A' }}</td>
+                <td>{{ hla.status }}</td>
+                <td>{{ hla.note }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>HLA-анализ не выполнялся для этого запуска.</p>
+    {% endif %}
+
+    <h2>3. Персонализированные клинические рекомендации</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Препарат</th>
+                <th>Ассоциированный ген</th>
+                <th>Клинический эффект</th>
+                <th>Рекомендация по дозированию</th>
+                <th>Уровень (CPIC)</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for rec in recommendations %}
+            <tr class="{{ 'rec-row-altered' if rec.evidence_level in ['A', 'B'] and rec.drug != 'All Linked Drugs' else 'rec-row-normal' }}">
+                <td><strong>{{ rec.drug }}</strong></td>
+                <td>{{ rec.gene }}</td>
+                <td>{{ rec.effect }}</td>
+                <td>{{ rec.recommendation }}</td>
+                <td>
+                    <span class="evidence-badge ev-{{ rec.evidence_level }}">{{ rec.evidence_level }}</span>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+</body>
+</html>

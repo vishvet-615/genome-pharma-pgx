@@ -1,0 +1,33 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local outputs and archives
+final_results*/
+test_results/
+my_results/
+_archive_*/
+
+# Large genomic data and indexes
+*.vcf
+*.vcf.gz
+*.bcf
+*.bed
+*.bim
+*.fam
+*.tbi
+*.csi
+*.RData
+*.rda
+
+# Temporary HIBAG / PLINK output
+*.log
+*.nosex
+run_hibag.R
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
