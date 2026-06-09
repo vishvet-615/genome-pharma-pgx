@@ -27,6 +27,9 @@
         .status-ok { background: #27ae60; }
         .status-missing { background: #7f8c8d; }
         .hla-profile { background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 6px; margin: 12px 0 18px 0; }
+        .match-MATCH { color: #27ae60; font-weight: bold; }
+        .match-MISMATCH { color: #c0392b; font-weight: bold; }
+        .match-OUR_ONLY, .match-STARGAZER_ONLY, .match-STARGAZER_NO_CALL, .match-NOT_RUN, .match-NO_CALL { color: #f39c12; font-weight: bold; }
 
         /* Таблицы результатов */
         table { width: 100%; border-collapse: collapse; margin-top: 15px; margin-bottom: 25px; }
@@ -56,11 +59,14 @@
         <div class="meta-item">Статус QC:
             <span class="confidence-{{ summary_confidence }}">{{ summary_confidence }}</span>
         </div>
-        <div class="meta-item">Дата анализа: <span>16.05.2026</span></div>
+        <div class="meta-item">Дата анализа: <span>{{ analysis_date }}</span></div>
     </div>
 
     <div class="summary-box">
         <h2>Главное по отчету</h2>
+        {% if summary_generated_by_ai %}
+        <p><small><strong>Экспериментальное ИИ-резюме:</strong> текст автоматически сформирован локальной языковой моделью и проходит программную проверку качества.</small></p>
+        {% endif %}
         {% if patient_summary|length <= 2 %}
         <div class="summary-text">
             {% for item in patient_summary %}
@@ -109,7 +115,47 @@
         </tbody>
     </table>
 
-    <h2>2. HLA typing / HLA imputation</h2>
+    <h2>2. Stargazer cross-check</h2>
+    {% if stargazer_results %}
+    <p>Сверка внутренних звездных аллелей с внешним caller Stargazer.</p>
+    <table>
+        <thead>
+            <tr>
+                <th>Ген</th>
+                <th>Наш диплотип</th>
+                <th>Stargazer диплотип</th>
+                <th>Stargazer фенотип</th>
+                <th>Статус сверки</th>
+                <th>Комментарий</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in stargazer_results %}
+            <tr>
+                <td><strong>{{ item.gene }}</strong></td>
+                <td><code>{{ item.our_diplotype or 'N/A' }}</code></td>
+                <td><code>{{ item.stargazer_diplotype or 'N/A' }}</code></td>
+                <td>{{ item.stargazer_phenotype or 'N/A' }}</td>
+                <td><span class="match-{{ item.match_status }}">{{ item.match_status }}</span></td>
+                <td>{{ item.note }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% elif stargazer_global_results %}
+    <div class="warning-box">
+        <strong>Stargazer cross-check не выполнен для этого образца:</strong>
+        <ul>
+            {% for item in stargazer_global_results %}
+            <li>{{ item.gene }}: {{ item.match_status }} — {{ item.note }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% else %}
+    <p>Сверка со Stargazer не выполнялась для этого запуска.</p>
+    {% endif %}
+
+    <h2>3. HLA typing / HLA imputation</h2>
     {% if hla_available %}
     <p>
         <span class="status-pill status-ok">HLA imputed for this sample</span>
@@ -156,7 +202,7 @@
     <p>HLA-анализ не выполнялся для этого запуска.</p>
     {% endif %}
 
-    <h2>3. Персонализированные клинические рекомендации</h2>
+    <h2>4. Персонализированные клинические рекомендации</h2>
     <table>
         <thead>
             <tr>

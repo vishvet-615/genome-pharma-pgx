@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this educational project, please cite the repository."
+title: "GeNOME Pharma PGx Pipeline"
+type: software
+version: 0.2.0
+date-released: 2026-06-09
+authors:
+  - family-names: "Shvet"
+    given-names: "Vitalii"
+repository-code: "https://github.com/vishvet-615/genome-pharma-pgx"
+license: "PolyForm-Noncommercial-1.0.0"
+keywords:
+  - pharmacogenomics
+  - PGx
+  - VCF
+  - HLA
+  - HIBAG
+  - Stargazer

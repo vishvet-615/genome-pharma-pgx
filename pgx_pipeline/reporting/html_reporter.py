@@ -1,4 +1,5 @@
 import os
+from datetime import date
 from typing import Dict, List, Optional
 from collections import defaultdict
 from jinja2 import Environment, FileSystemLoader
@@ -6,6 +7,7 @@ from jinja2 import Environment, FileSystemLoader
 from pgx_pipeline.models.diplotype import DiplotypeCall
 from pgx_pipeline.models.recommendation import Recommendation
 from pgx_pipeline.hla.hibag_runner import HLAResult
+from pgx_pipeline.external.stargazer_runner import StargazerComparison
 from pgx_pipeline.reporting.llm_summary import LLMSummaryGenerator
 
 
@@ -21,6 +23,7 @@ class HTMLReporter:
         recommendations: List[Recommendation],
         out_dir: str,
         hla_results: Optional[List[HLAResult]] = None,
+        stargazer_results: Optional[List[StargazerComparison]] = None,
     ):
         os.makedirs(out_dir, exist_ok=True)
         sample_diplotypes = defaultdict(list)
@@ -35,6 +38,13 @@ class HTMLReporter:
                 continue
             sample_hla[result.sample].append(result)
         global_hla = [result for result in hla_results or [] if result.sample == "ALL"]
+        sample_stargazer = defaultdict(list)
+        global_stargazer = []
+        for result in stargazer_results or []:
+            if result.sample == "ALL":
+                global_stargazer.append(result)
+            else:
+                sample_stargazer[result.sample].append(result)
 
         for sample_id in sample_diplotypes:
             diplotypes = sample_diplotypes[sample_id]
@@ -46,6 +56,7 @@ class HTMLReporter:
                 all_warnings.extend(self._reportable_warnings(d.warnings))
             hla_for_sample = sample_hla.get(sample_id, [])
             hla_display = hla_for_sample or global_hla
+            stargazer_for_sample = sample_stargazer.get(sample_id, [])
             patient_summary = self._build_patient_summary(
                 diplotypes=diplotypes,
                 recommendations=recs,
@@ -70,9 +81,13 @@ class HTMLReporter:
                 hla_profile=self._build_hla_profile(hla_for_sample),
                 hla_available=bool(hla_for_sample),
                 hla_dataset_available=bool(hla_results),
+                stargazer_results=stargazer_for_sample,
+                stargazer_global_results=global_stargazer,
                 patient_summary=patient_summary,
                 summary_confidence=summary_confidence,
                 warnings=all_warnings,
+                analysis_date=date.today().strftime("%d.%m.%Y"),
+                summary_generated_by_ai=bool(self.llm_summary_generator),
             )
             report_path = os.path.join(out_dir, f"{sample_id}_pgx_report.html")
             with open(report_path, "w", encoding="utf-8") as f:

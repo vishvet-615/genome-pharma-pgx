@@ -10,6 +10,8 @@ from pgx_pipeline.models.recommendation import Recommendation
 
 
 class LLMSummaryGenerator:
+    PROMPT_VERSION = "v6_fact_sheet_required"
+
     def __init__(
         self,
         model: str = "qwen2.5:3b",
@@ -60,11 +62,12 @@ class LLMSummaryGenerator:
         try:
             summary = self._call_ollama(payload)
         except Exception as exc:
-            return fallback_summary + [f"LLM-резюме недоступно: {exc}"]
+            print(f"[LLM WARNING] Local summary generation failed for {sample_id}: {exc}")
+            return self._ensure_disclaimer(fallback_summary)
 
         paragraphs = self._parse_paragraphs(summary)
-        if not paragraphs:
-            return fallback_summary
+        if not paragraphs or not self._is_summary_acceptable(paragraphs, recommendations):
+            return self._ensure_disclaimer(fallback_summary)
         paragraphs = self._ensure_disclaimer(paragraphs)
 
         if cache_path:
@@ -75,29 +78,37 @@ class LLMSummaryGenerator:
 
     def _call_ollama(self, patient_payload: dict) -> str:
         system_prompt = (
-            "Ты пишешь связное русскоязычное вступление к фармакогенетическому отчету.\n"
-            "Используй только переданные структурированные данные.\n"
-            "Можно пересказывать рекомендации из данных, но нельзя добавлять новые лекарства, диагнозы, дозировки или выводы, которых нет во входных данных.\n"
-            "Пиши как клиническое пояснение для врача/студента: связно, ясно, без списков, без Markdown.\n"
-            "Пиши кратко: 2 абзаца по 2-3 предложения.\n"
-            "Первый абзац: главная интерпретация генов, фенотипов и наиболее важных лекарственных рекомендаций.\n"
-            "Второй абзац: HLA-результат и ограничения интерпретации, если они есть.\n"
-            "В конце второго абзаца обязательно добавь фразу: "
-            "\"Данное резюме носит рекомендательный характер и не заменяет решение лечащего врача.\""
+            "Ты редактор фармакогенетического отчета. Твоя задача - написать короткое связное резюме на русском языке.\n"
+            "СТРОГИЕ ПРАВИЛА:\n"
+            "1. Используй только факты из раздела 'Факты для пересказа'. Не добавляй новые препараты, диагнозы, риски, дозировки, механизмы, противопоказания или выводы.\n"
+            "2. Названия препаратов, генов, фенотипов и чисел переписывай точно как в фактах.\n"
+            "3. Не связывай препарат с другими генами, если такая связь не написана в фактах.\n"
+            "4. Не пиши, что пациенту 'показано', 'назначить', 'противопоказано', 'рекомендовано лечение'. Используй осторожные формулировки: "
+            "'в таблице правил указана рекомендация', 'следует учитывать', 'может потребоваться клиническая оценка'.\n"
+            "5. Не интерпретируй HLA как отсутствие или наличие противопоказаний. Для HLA можно сказать только ровно то, что написано в фактах.\n"
+            "6. Если есть warnings, напиши, что часть вызовов имеет ограничения покрытия маркеров. Не пересказывай длинный список warnings.\n"
+            "7. Нельзя использовать Markdown, списки, заголовки, нумерацию и таблицы.\n"
+            "8. Не пиши служебные подписи. Сразу пиши готовый текст для отчета.\n"
+            "9. Названия препаратов переписывай только точно как в фактах, без перевода, склонения и исправления.\n"
+            "10. Ответ должен состоять ровно из двух абзацев, разделенных пустой строкой. В каждом абзаце 2-3 предложения.\n"
+            "11. В конце второго абзаца дословно добавь: "
+            "\"Данное ИИ-резюме носит рекомендательный характер, создано на базе искусственного интеллекта и не заменяет решение лечащего врача.\"\n"
+            "Обязательно упомяни в тексте: ключевые измененные фенотипы, 2-4 препарата из фактов и HLA-сводку."
         )
+        fact_sheet = self._build_fact_sheet(patient_payload)
         request_body = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
-                    "content": "Данные пациента JSON:\n" + json.dumps(patient_payload, ensure_ascii=False),
+                    "content": "Факты для пересказа:\n" + fact_sheet,
                 },
             ],
             "stream": False,
             "options": {
-                "temperature": 0.2,
-                "num_predict": 350,
+                "temperature": 0,
+                "num_predict": 260,
             },
         }
 
@@ -140,6 +151,8 @@ class LLMSummaryGenerator:
             priority_recommendations = recommendations[:6]
 
         priority_hla_loci = {"HLA-A", "HLA-B", "HLA-C", "HLA-DRB1", "HLA-DQB1"}
+        hla_ok = sum(1 for h in hla_results if h.status == "OK")
+        hla_low = sum(1 for h in hla_results if h.status == "LOW_CONFIDENCE")
 
         return {
             "sample_id": sample_id,
@@ -176,8 +189,61 @@ class LLMSummaryGenerator:
                 for h in hla_results
                 if h.locus in priority_hla_loci
             ],
+            "hla_summary": {
+                "ok": hla_ok,
+                "low_confidence": hla_low,
+                "available": bool(hla_results),
+            },
             "warnings": warnings[:5],
         }
+
+    @staticmethod
+    def _build_fact_sheet(patient_payload: dict) -> str:
+        diplotypes = patient_payload.get("diplotypes", [])
+        altered = [
+            f'{item["gene"]}: {item["phenotype"]} ({item["diplotype"]})'
+            for item in diplotypes
+            if item.get("phenotype") and item.get("phenotype") not in {"NM", "Unknown", "N/A"}
+        ]
+        if not altered:
+            altered_text = "выраженных отклонений метаболического статуса по приоритетным PGx-генам не выделено"
+        else:
+            altered_text = "; ".join(altered[:4])
+
+        rec_lines = []
+        for rec in patient_payload.get("recommendations", [])[:4]:
+            rec_lines.append(
+                f'- {rec["drug"]}: связь {rec["gene"]}, фенотип {rec["phenotype"]}; '
+                f'в таблице правил указана рекомендация: {rec["recommendation"]}'
+            )
+        rec_text = "\n".join(rec_lines) if rec_lines else "- значимых лекарственных рекомендаций в переданных данных нет"
+
+        hla_summary = patient_payload.get("hla_summary", {})
+        if hla_summary.get("available"):
+            ok = hla_summary.get("ok", 0)
+            low = hla_summary.get("low_confidence", 0)
+            hla_text = f"HLA-профиль рассчитан методом HIBAG: {ok} локус(ов) OK"
+            if low:
+                hla_text += f", {low} LOW_CONFIDENCE"
+            hla_text += "."
+        else:
+            hla_text = "HLA-профиль не рассчитывался или недоступен для этого образца."
+
+        warning_text = (
+            "Часть вызовов имеет ограничения покрытия маркеров."
+            if patient_payload.get("warnings")
+            else "Дополнительные ограничения интерпретации в переданных данных не указаны."
+        )
+
+        return "\n".join(
+            [
+                f"Ключевые измененные фенотипы: {altered_text}.",
+                "Наиболее важные лекарственные рекомендации:",
+                rec_text,
+                hla_text,
+                warning_text,
+            ]
+        )
 
     @staticmethod
     def _parse_paragraphs(text: str) -> List[str]:
@@ -198,8 +264,8 @@ class LLMSummaryGenerator:
 
     @staticmethod
     def _ensure_disclaimer(paragraphs: List[str]) -> List[str]:
-        disclaimer = "Данное резюме носит рекомендательный характер и не заменяет решение лечащего врача."
-        if any("рекомендательный характер" in paragraph for paragraph in paragraphs):
+        disclaimer = "Данное ИИ-резюме носит рекомендательный характер, создано на базе искусственного интеллекта и не заменяет решение лечащего врача."
+        if any("искусственного интеллекта" in paragraph for paragraph in paragraphs):
             return paragraphs
 
         if not paragraphs:
@@ -208,11 +274,65 @@ class LLMSummaryGenerator:
         paragraphs[-1] = paragraphs[-1].rstrip() + " " + disclaimer
         return paragraphs
 
+    @staticmethod
+    def _is_summary_acceptable(paragraphs: List[str], recommendations: List[Recommendation]) -> bool:
+        text = "\n".join(paragraphs).strip()
+        lowered = text.lower()
+
+        forbidden_fragments = [
+            "абзац 1",
+            "абзац 2",
+            "первый абзац",
+            "второй абзац",
+            "противопоказан",
+            "противопоказано",
+            "противопоказания",
+            "диагноз",
+            "диагностирован",
+            "пациенту рекомендуется",
+            "пациенту рекомендовано",
+            "назначить",
+        ]
+        if any(fragment in lowered for fragment in forbidden_fragments):
+            return False
+
+        if "hla" not in lowered:
+            return False
+
+        allowed_drugs = {
+            str(rec.drug).strip().lower()
+            for rec in recommendations
+            if rec.drug and rec.drug != "All Linked Drugs"
+        }
+        allowed_drugs.update({"препарат", "препарата", "препаратов"})
+
+        suspicious_drug_fragments = [
+            "сертра",
+            "сертаз",
+            "сертралин",
+            "сертралин",
+            "сертазин",
+            "сертазол",
+            "такролимус",
+            "клопидогрел",
+            "вориконазол",
+            "эфавиренз",
+        ]
+        for fragment in suspicious_drug_fragments:
+            if fragment in lowered and not any(fragment in drug for drug in allowed_drugs):
+                return False
+
+        mentioned_drugs = sum(1 for drug in allowed_drugs if drug and drug in lowered)
+        if allowed_drugs and mentioned_drugs == 0:
+            return False
+
+        return True
+
     def _cache_path(self, sample_id: str) -> Optional[str]:
         if not self.cache_dir:
             return None
         safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", sample_id)
-        return os.path.join(self.cache_dir, f"{safe_name}.txt")
+        return os.path.join(self.cache_dir, f"{safe_name}.{self.PROMPT_VERSION}.txt")
 
     @staticmethod
     def _read_cached(path: str) -> List[str]:

@@ -48,6 +48,15 @@ class RecommendationEngine:
     def _rec(sample: str, drug: str, gene: str, phenotype: str, effect: str, recommendation: str, evidence_level: str = "A") -> Recommendation:
         return Recommendation(sample=sample, drug=drug, gene=gene, phenotype=phenotype, effect=effect, recommendation=recommendation, evidence_level=evidence_level)
 
+    @staticmethod
+    def _evidence_level(row: Any) -> str:
+        for column in ("evidence_level", "cpic_level"):
+            if column in row:
+                value = str(row.get(column, "")).strip().upper()
+                if value and value != "NAN":
+                    return value
+        return "A"
+
     def generate_recommendations(self, diplotype_calls: List[DiplotypeCall], variant_calls: Optional[List[VariantCall]] = None) -> List[Recommendation]:
         clinical_report: List[Recommendation] = []
         by_sample_gene = {(d.sample, d.gene): d for d in diplotype_calls}
@@ -67,7 +76,7 @@ class RecommendationEngine:
                     if d1 and d2 and d1.phenotype == row["phenotype1"] and d2.phenotype == row["phenotype2"]:
                         key = (sample, row["drug"])
                         if key not in processed:
-                            clinical_report.append(self._rec(sample, row["drug"], f'{row["gene1"]}+{row["gene2"]}', f'{d1.phenotype}+{d2.phenotype}', "Комбинированное фармакогенетическое правило", row["recommendation"], "A"))
+                            clinical_report.append(self._rec(sample, row["drug"], f'{row["gene1"]}+{row["gene2"]}', f'{d1.phenotype}+{d2.phenotype}', "Комбинированное фармакогенетическое правило", row["recommendation"], self._evidence_level(row)))
                             processed.add(key)
 
         # 2. Combined star+SNP rules, e.g. warfarin CYP2C9+VKORC1
@@ -82,7 +91,7 @@ class RecommendationEngine:
                     gt_ok = self._gt_status(v) == row["genotype"]
                     key = (sample, row["drug"])
                     if dip_ok and gt_ok and key not in processed:
-                        clinical_report.append(self._rec(sample, row["drug"], f'{row["star_gene"]}+{row["marker_id"]}', d.phenotype, row.get("effect", ""), row["recommendation"], "A"))
+                        clinical_report.append(self._rec(sample, row["drug"], f'{row["star_gene"]}+{row["marker_id"]}', d.phenotype, row.get("effect", ""), row["recommendation"], self._evidence_level(row)))
                         processed.add(key)
 
         # 3. Single star rules
@@ -91,7 +100,7 @@ class RecommendationEngine:
                 dip_ok = d.diplotype == row["diplotype"] or self._reverse_diplotype(d.diplotype) == row["diplotype"]
                 key = (d.sample, row["drug"])
                 if dip_ok and key not in processed:
-                    clinical_report.append(self._rec(d.sample, row["drug"], d.gene, d.phenotype, row.get("effect", ""), row.get("recommendation", ""), "A"))
+                    clinical_report.append(self._rec(d.sample, row["drug"], d.gene, d.phenotype, row.get("effect", ""), row.get("recommendation", ""), self._evidence_level(row)))
                     processed.add(key)
 
         # 4. Single SNP rules
@@ -102,7 +111,7 @@ class RecommendationEngine:
                 for _, row in rows.iterrows():
                     key = (v.sample, row["drug"])
                     if key not in processed:
-                        clinical_report.append(self._rec(v.sample, row["drug"], row["gene"], status, row.get("effect", ""), row.get("recommendation", ""), "A"))
+                        clinical_report.append(self._rec(v.sample, row["drug"], row["gene"], status, row.get("effect", ""), row.get("recommendation", ""), self._evidence_level(row)))
                         processed.add(key)
 
         return clinical_report

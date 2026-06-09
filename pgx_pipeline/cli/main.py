@@ -2,6 +2,7 @@ import os
 import argparse
 import pandas as pd
 
+from pgx_pipeline import __version__
 from pgx_pipeline.io.variant_resolver import build_variant_reference_from_api
 from pgx_pipeline.io.vcf_reader import VCFReader, build_pgx_variants_from_vcf
 from pgx_pipeline.calling.allele_caller import AlleleCaller
@@ -10,6 +11,7 @@ from pgx_pipeline.rules.recommendation_engine import RecommendationEngine
 from pgx_pipeline.reporting.html_reporter import HTMLReporter
 from pgx_pipeline.reporting.llm_summary import LLMSummaryGenerator
 from pgx_pipeline.hla.hibag_runner import run_hibag
+from pgx_pipeline.external.stargazer_runner import run_stargazer_crosscheck
 
 
 def load_target_variants(variants_tsv_path: str) -> dict:
@@ -57,6 +59,7 @@ def is_nonempty_file(path: str) -> bool:
 
 def main():
     parser = argparse.ArgumentParser(description="TSV-driven PGx Pipeline")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
     parser.add_argument("--vcf", required=True, help="Путь к VCF / VCF.GZ")
     parser.add_argument("--config_dir", required=True, help="Папка со всеми TSV файлами")
@@ -128,6 +131,43 @@ def main():
         type=int,
         default=240,
         help="Таймаут ожидания ответа Ollama в секундах"
+    )
+
+    parser.add_argument(
+        "--run_stargazer",
+        action="store_true",
+        help="Запустить optional Stargazer cross-check для сверки звездных аллелей"
+    )
+
+    parser.add_argument(
+        "--stargazer_bin",
+        default="stargazer",
+        help="Путь к Stargazer executable или имя команды в PATH"
+    )
+
+    parser.add_argument(
+        "--stargazer_genes",
+        default=None,
+        help="Список генов для Stargazer через запятую; по умолчанию гены из diplotype_calls"
+    )
+
+    parser.add_argument(
+        "--stargazer_genome_build",
+        default="hg19",
+        help="Genome build для Stargazer: обычно hg19 или hg38"
+    )
+
+    parser.add_argument(
+        "--stargazer_data_type",
+        default="wgs",
+        choices=["wgs", "ts", "chip"],
+        help="Тип входных данных Stargazer: wgs, ts или chip"
+    )
+
+    parser.add_argument(
+        "--stargazer_use_wsl",
+        action="store_true",
+        help="Запустить Stargazer через WSL: wsl python3 <stargazer_bin>"
     )
 
     args = parser.parse_args()
@@ -214,6 +254,25 @@ def main():
 
     write_tsv(os.path.join(out_dir, "recommendations.tsv"), recommendations)
 
+    stargazer_results = []
+    if args.run_stargazer:
+        print("[Stargazer] Optional star allele cross-check...")
+        stargazer_genes = (
+            [gene.strip() for gene in args.stargazer_genes.split(",") if gene.strip()]
+            if args.stargazer_genes
+            else None
+        )
+        stargazer_results = run_stargazer_crosscheck(
+            vcf_path=args.vcf,
+            out_dir=out_dir,
+            diplotype_calls=diplotype_calls,
+            stargazer_bin=args.stargazer_bin,
+            genes=stargazer_genes,
+            genome_build=args.stargazer_genome_build,
+            data_type=args.stargazer_data_type,
+            use_wsl=args.stargazer_use_wsl,
+        )
+
     print("[5/5] Генерация HTML через Jinja2...")
     hla_results = []
     if args.run_hla_hibag:
@@ -232,12 +291,18 @@ def main():
         llm_summary_generator = LLMSummaryGenerator(
             model=args.llm_model,
             endpoint=args.llm_endpoint,
-            cache_dir=os.path.join(out_dir, "llm_summaries_ollama_v2"),
+            cache_dir=os.path.join(out_dir, "llm_summaries_ollama"),
             timeout=args.llm_timeout,
         )
 
     reporter = HTMLReporter(templates_dir, llm_summary_generator=llm_summary_generator)
-    reporter.generate_reports(diplotype_calls, recommendations, reports_out_dir, hla_results=hla_results)
+    reporter.generate_reports(
+        diplotype_calls,
+        recommendations,
+        reports_out_dir,
+        hla_results=hla_results,
+        stargazer_results=stargazer_results,
+    )
 
     print("Пайплайн успешно завершил работу!")
 

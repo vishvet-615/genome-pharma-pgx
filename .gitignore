@@ -2,12 +2,21 @@
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
 
 # Local outputs and archives
 final_results*/
 test_results/
 my_results/
 _archive_*/
+output/
+results/
+llm_summaries*/
 
 # Large genomic data and indexes
 *.vcf
@@ -20,6 +29,12 @@ _archive_*/
 *.csi
 *.RData
 *.rda
+*.bam
+*.bai
+*.cram
+*.crai
+*.fastq
+*.fastq.gz
 
 # Temporary HIBAG / PLINK output
 *.log
@@ -31,3 +46,6 @@ run_hibag.R
 Thumbs.db
 .vscode/
 .idea/
+
+# Local third-party tools with separate licenses
+stargazer*/
